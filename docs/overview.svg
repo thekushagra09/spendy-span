@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="344" viewBox="0 0 1100 344" role="img" aria-labelledby="title desc">
+  <title id="title">spendy-span sample monthly report</title>
+  <desc id="desc">Three expenses total 1,450 rupees out of a 1,600 rupee budget. The alert shows 150 rupees remaining. Shopping 900, groceries 450 and transport 100.</desc>
+  <style>text{font-family:"Segoe UI",Arial,sans-serif;fill:#163c33;font-size:19px}.muted{fill:#536c64}.light{fill:#deefe5}.white{fill:#fff}.strong{font-weight:700}.lime{fill:#caf395}</style>
+  <rect width="1100" height="344" rx="24" fill="#f1f7f3"/>
+  <rect x="15" y="15" width="492" height="314" rx="19" fill="#104d3f"/>
+  <text class="light" x="48" y="62">December 2026  ·  Sample data</text>
+  <text class="white strong" x="45" y="132" style="font-size:54px">₹1,450</text>
+  <text class="light" x="48" y="169">3 expenses  ·  ₹1,600 monthly budget</text>
+  <rect x="48" y="200" width="424" height="11" rx="5.5" fill="#538675"/>
+  <rect x="48" y="200" width="384.25" height="11" rx="5.5" fill="#caf395"/>
+  <text class="lime strong" x="48" y="252">Near limit · ₹150 left</text>
+  <text class="light" x="472" y="252" text-anchor="end">90.6% used</text>
+  <text class="light" x="48" y="293" style="font-size:17px">Alert threshold · 80%</text>
+  <rect x="522" y="15" width="563" height="314" rx="19" fill="white"/>
+  <text class="strong" x="554" y="65" style="font-size:23px">By category</text>
+  <g transform="translate(661 191) rotate(-90)" stroke-width="24" fill="none">
+    <circle r="87" stroke="#8872d7" stroke-dasharray="334.3 600"/>
+    <circle r="87" stroke="#168763" stroke-dasharray="164.6 600" stroke-dashoffset="-339.3"/>
+    <circle r="87" stroke="#579ce6" stroke-dasharray="32.7 600" stroke-dashoffset="-509"/>
+  </g>
+  <text class="strong" x="661" y="190" text-anchor="middle" style="font-size:36px">3</text>
+  <text class="muted" x="661" y="215" text-anchor="middle" style="font-size:16px">Categories</text>
+  <circle cx="799" cy="131" r="7" fill="#8872d7"/><text x="819" y="138">Shopping</text><text x="1048" y="138" text-anchor="end" class="strong">₹900</text>
+  <circle cx="799" cy="188" r="7" fill="#168763"/><text x="819" y="195">Groceries</text><text x="1048" y="195" text-anchor="end" class="strong">₹450</text>
+  <circle cx="799" cy="245" r="7" fill="#579ce6"/><text x="819" y="252">Transport</text><text x="1048" y="252" text-anchor="end" class="strong">₹100</text>
+</svg>
