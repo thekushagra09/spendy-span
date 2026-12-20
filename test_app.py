@@ -8,6 +8,46 @@ import os
 import db
 import ledger
 import app
+import hashlib
+
+
+class TestRecovery(TestCase):
+    def test_only_digest_in_database(self):
+        con = Mock()
+        with patch("app.time", return_value=100):
+            issued = app.issue_code(con, 17)
+        raw = issued["code"].replace("-", "")
+        self.assertRegex(raw, "^[A-Z2-7]{32}$")
+        self.assertNotIn(raw, str(con.execute.call_args_list))
+        self.assertEqual(con.execute.call_args.args[1],
+                         (17, hashlib.sha256(raw.encode()).hexdigest(), 100 + app.CODE_LIFETIME))
+
+    def test_unknown_expired_malformed_have_same_response_and_no_writes(self):
+        code = "A" * 32
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        failures = set()
+        for row, stored, supplied in [
+                (None, None, code),
+                ({"id": 7}, None, code),
+                ({"id": 7}, {"code_hash": digest, "expires": 100}, code),
+                ({"id": 7}, {"code_hash": digest, "expires": 101}, "B"*32),
+                ({"id": 7}, {"code_hash": digest, "expires": 101}, None)]:
+            con = Mock()
+            con.execute.side_effect = [db.Result([r] if r else [], 1, None) for r in (row, stored)]
+            with patch("app.time", return_value=100), self.assertRaises(app.Problem) as error:
+                app.reset_password(con, {"username":"alex", "password":"a test password!", "code":supplied})
+            failures.add((error.exception.code, error.exception.message))
+            self.assertTrue(all(c.args[0].startswith("SELECT") for c in con.execute.call_args_list))
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures.pop()[0], 403)
+
+    def test_recovery_attempt_limit(self):
+        con = Mock()
+        con.execute.return_value.fetchone.side_effect = [{"total":0}, {"total":5}]
+        with self.assertRaises(app.Problem) as error:
+            app.limit_attempts(con, "127.0.0.1", "FromMobile")
+        self.assertEqual(error.exception.code, 429)
+        self.assertNotIn("FromMobile", str(con.execute.call_args_list))
 
 
 def expense(**kw):

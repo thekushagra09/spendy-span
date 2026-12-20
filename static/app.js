@@ -307,6 +307,8 @@ async function render(){
   $("who").textContent=demo()?"Demo mode":session.username;
   $("foot").textContent=demo()?"Sample data only. Changes reset when you refresh.":"Saved to your account · INR";
   $("reset").hidden=!demo();
+  $("manage-code").hidden=demo();
+  $("recovery-tip").hidden=demo()||!session.needs_code;
   $("period").innerHTML=icon("calendar")+periodName();
   $("monthly").setAttribute("aria-pressed",String(!annual));
   $("annual").setAttribute("aria-pressed",String(annual));
@@ -407,6 +409,7 @@ $("reset").onclick=async()=>{
 };
 function authMode(create){
   signup=create;$("auth-title").textContent=$("submit-auth").textContent=create?"Create account":"Sign in";
+  $("forgot").hidden=create;
   $("switch").textContent=create?"Sign in instead":"Create account";
   $("credentials").elements.password.autocomplete=create?"new-password":"current-password";
   errorMessage($("credentials").querySelector(".warning"),"");
@@ -426,15 +429,75 @@ $("account").onclick=async()=>{
 $("credentials").onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget;
-  $("submit-auth").disabled=true;
+  const create=signup;
+  $("submit-auth").disabled=$("switch").disabled=$("forgot").disabled=true;
   try{
-    session=await api(signup?"register":"login",Object.fromEntries(new FormData(form)));
+    const {code,expires,...profile}=await api(create?"register":"login",Object.fromEntries(new FormData(form)));
+    session=profile;
     form.reset();$("auth").close();$("filter").value=$("search").value="";
-    ym=today.slice(0,7);await render();notify("Signed in as "+session.username);
+    if(code)showCode({code,expires},"Account created for "+session.username+".");
+    ym=today.slice(0,7);await render();if(!code)notify("Signed in as "+session.username);
   }catch(err){errorMessage(form.querySelector(".warning"),err.message);}
-  finally{$("submit-auth").disabled=false;}
+  finally{$("submit-auth").disabled=$("switch").disabled=$("forgot").disabled=false;}
 };
 $("auth").onclose=()=>$("credentials").reset();
+function showCode(result,message){
+  $("issued-status").textContent=message;
+  $("one-time").textContent=result.code;
+  const expires=new Date(result.expires*1000).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"});
+  $("expires").textContent="Shown once. Valid for one reset until "+expires+".";
+  $("copy-status").textContent="";
+  $("issued").showModal();
+}
+$("code-saved").onclick=()=>$("issued").close();
+$("issued").onclose=()=>{
+  $("one-time").textContent="";
+  $("issued-status").textContent="";
+  if(demo()){authMode(false);$("auth").showModal();}
+};
+$("copy-code").onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText($("one-time").textContent);
+    $("copy-status").textContent="Copied. Save it privately and clear your clipboard.";
+  }catch{
+    $("copy-status").textContent="Select the code above to copy it manually.";
+  }
+};
+$("forgot").onclick=()=>{
+  $("recover-form").elements.username.value=$("credentials").elements.username.value;
+  $("auth").close();$("recover").showModal();
+};
+$("back-login").onclick=()=>{
+  $("recover").close();authMode(false);$("auth").showModal();
+};
+$("manage-code").onclick=$("setup-code").onclick=()=>$("replace").showModal();
+for(const id of ["recover","replace"]){
+  const box=$(id),form=$(id+"-form"),warning=form.querySelector(".warning");
+  const reset=id==="recover";
+  box.onclose=()=>{form.reset();errorMessage(warning,"");};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const fields=form.elements;
+    const payload={password:fields.password.value};
+    if(reset){
+      if(payload.password!==fields.confirm.value){
+        errorMessage(warning,"The two passwords must match.");return;
+      }
+      payload.username=fields.username.value;
+      payload.code=fields.code.value;
+    }
+    const buttons=form.querySelectorAll("button");
+    buttons.forEach(b=>b.disabled=true);
+    box.oncancel=event=>event.preventDefault();
+    try{
+      const result=await api(reset?"reset-password":"recovery-code",payload);
+      form.reset();box.close();
+      if(!reset){session.needs_code=false;$("recovery-tip").hidden=true;}
+      showCode(result,reset?"Password changed. Save your replacement code, then sign in with your new password.":"Your new code is ready. Older codes no longer work.");
+    }catch(err){errorMessage(warning,err.message);}
+    finally{buttons.forEach(b=>b.disabled=false);box.oncancel=null;}
+  };
+}
 $("print").onclick=()=>window.print();
 $("csv").onclick=()=>{
   const rows=[["Date","Description","Category","Amount (INR)"],...data.rows.map(r=>[r.spent_on,r.description,r.category,String(r.rupees)])];

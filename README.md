@@ -21,6 +21,7 @@ Download or clone this project and open [docs/index.html](docs/index.html) in a 
 | Review trends | Follow cumulative spending and see category shares. Hide ₹0 rows or show the full calendar. |
 | Export a period | Download individual transactions as CSV or print a summary to PDF. |
 | Keep records separate | The signed-in account determines which expenses and budgets each database query can access. |
+| Recover a password | Save a single-use recovery code privately. A reset signs out every device and issues a replacement code. |
 
 ## Run the full app
 
@@ -37,7 +38,8 @@ At the MySQL prompt, choose **one** setup path. The scripts expect the local dat
 | Your installation | Run in the MySQL client |
 | --- | --- |
 | Fresh installation | `SOURCE setup.sql` |
-| Existing four-table installation | `SOURCE upgrade_budgets.sql` |
+| Existing four-table installation | `SOURCE upgrade_budgets.sql` followed by `SOURCE upgrade_recovery.sql` |
+| Existing five-table installation with budgets | `SOURCE upgrade_recovery.sql` |
 
 The first setup generates a password for the app account. Save it privately. The upgrade adds one table and grants access to it. It leaves existing records and the app password in place. Type `exit` to return to PowerShell.
 
@@ -54,7 +56,7 @@ See [the setup guide](GUIDE.md) for troubleshooting, example queries, live check
 
 - [app.py](app.py) serves static assets and handles JSON requests, authentication and session checks.
 - [ledger.py](ledger.py) validates amounts and dates. SQL groups each account’s expenses by category, day or month. [db.py](db.py) handles parameter binding and transactions through Connector/Python.
-- [schema.sql](schema.sql) defines the five InnoDB tables. A composite key on user and month keeps each budget unique. A user and date index supports range queries.
+- [schema.sql](schema.sql) defines six InnoDB tables. A composite key on user and month keeps each budget unique. A user and date index supports range queries. Each user can have one active recovery code.
 - [static/app.js](static/app.js) renders the dashboard, handles input and generates CSV downloads. Monthly alerts compare the whole month’s total with its limit, including when a category filter is active.
 
 ## Tests and maintenance
@@ -65,7 +67,7 @@ See [the setup guide](GUIDE.md) for troubleshooting, example queries, live check
 node tests/dashboard.cjs
 ```
 
-Python unit tests run without MySQL. The optional Node.js checks exercise the demo and alert thresholds. Rebuild the standalone demo after changing the web assets. The live check in `check_mysql.py` uses a transaction and rolls back its temporary records.
+Python unit tests run without MySQL. The optional Node.js checks exercise the demo and alert thresholds. Rebuild the standalone demo after changing the web assets. The live check in `check_mysql.py` uses a transaction and rolls back its temporary records. See the [recovery and backup guide](GUIDE.md#password-recovery) for enrollment and an isolated restore checklist.
 
 ## Project status
 

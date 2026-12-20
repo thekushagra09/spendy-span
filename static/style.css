@@ -130,6 +130,12 @@ input,select{padding:9px 12px;width:100%;min-width:0;font-size:1rem;font-weight:
 select{appearance:none;background:linear-gradient(45deg,transparent 50%,#385d51 50%) right 17px center/6px 6px no-repeat,linear-gradient(135deg,#385d51 50%,transparent 50%) right 11px center/6px 6px no-repeat,#fff;padding-right:32px}
 #filters>*{margin-top:0;max-width:205px;font-size:.94rem}
 dialog p,dialog small{display:block;margin-top:10px;color:var(--muted)}
+#forgot{margin-top:14px}
+#recovery-tip{background:var(--mint);color:var(--green);border-radius:14px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#one-time{display:block;padding:16px;border-radius:12px;background:var(--mint);color:var(--green);font:600 1.06rem/1.75 ui-monospace,monospace;letter-spacing:.04em;margin:18px 0 12px;text-align:center;overflow-wrap:anywhere;user-select:all}
+#copy-status:empty{display:none}
+#issued .end,#recover .end,#credentials .end,footer{flex-wrap:wrap}
+@media print{#recovery-tip,dialog{display:none!important}}
 .end{margin-top:26px;gap:10px}
 .end .primary{margin-left:auto}
 .danger,.warning,#error{color:#aa3233}

@@ -1,7 +1,7 @@
 """Optional live MySQL check. All test rows are rolled back."""
 from secrets import token_hex, token_urlsafe
 import sys
-from app import authenticate
+from app import authenticate, issue_code, reset_password, Problem
 from db import DatabaseError, check, database, settings
 from ledger import Invalid, change_budget, delete, report, save
 
@@ -20,10 +20,12 @@ def exercise(config):
                 _, profile = authenticate(db, data, True)
                 _, again = authenticate(db, data, False)
                 assert profile["username"] == again["username"]
-                return db.execute("SELECT id FROM users WHERE username=%s",
-                                  (data["username"],)).fetchone()["id"]
+                assert "code" not in again and not again["needs_code"]
+                key = db.execute("SELECT id FROM users WHERE username=%s",
+                                 (data["username"],)).fetchone()["id"]
+                return key, data, profile["code"]
 
-            owner, other = new_user(), new_user()
+            (owner, original, code), (other, _, other_code) = new_user(), new_user()
             def entry(day, amount, category):
                 return {"spent_on": day, "description": "Test user's purchase",
                         "amount": str(amount), "category": category}
@@ -37,6 +39,26 @@ def exercise(config):
             assert month["budgets_available"], "Run upgrade_budgets.sql first."
             budget = {"action": "save", "month": "2026-12", "amount": "1600"}
             change_budget(db, owner, budget)
+            def must_reject(fn, *args):
+                try:
+                    fn(*args)
+                except Problem as error:
+                    assert error.code == 403
+                else:
+                    raise AssertionError("Unexpected account access")
+
+            changed = dict(original, password=token_urlsafe(22))
+            must_reject(reset_password, db, dict(changed, code=other_code))
+            rotated = issue_code(db, owner)["code"]
+            must_reject(reset_password, db, dict(changed, code=code))
+            replaced = reset_password(db, dict(changed, code=rotated.lower().replace("-", "")))
+            assert replaced["code"] != rotated
+            must_reject(reset_password, db, dict(changed, code=rotated))
+            must_reject(authenticate, db, original, False)
+            assert not db.execute("SELECT 1 AS active FROM sessions WHERE user_id=%s", (owner,)).rows
+            assert db.execute("SELECT 1 AS active FROM sessions WHERE user_id=%s", (other,)).rows
+            authenticate(db, changed, False)
+            assert report(db, owner, "2026-12")["total"] == 1450
             assert report(db, owner, "2026-12")["budget"] == 1600
             assert report(db, other, "2026-12")["budget"] is None
             assert report(db, owner, "2027-01")["budget"] is None
@@ -63,7 +85,7 @@ def exercise(config):
             assert report(db, owner, "2024")["total"] == 0
             raise RollBackTest
     except RollBackTest:
-        print("MySQL checks passed. Temporary test rows rolled back.")
+        print("MySQL checks passed, including password reset and session revocation. Test rows rolled back.")
 
 
 if __name__ == "__main__":

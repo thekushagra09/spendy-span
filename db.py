@@ -89,6 +89,6 @@ def database(config):
 def check(config):
     with database(config) as db:
         info = db.execute("SELECT VERSION() AS version, DATABASE() AS db_name").fetchone()
-        for table in ("users", "expenses", "sessions", "attempts"):
+        for table in ("users", "expenses", "sessions", "attempts", "recovery_codes"):
             db.execute("SELECT 1 FROM " + table + " LIMIT 0")
         return info

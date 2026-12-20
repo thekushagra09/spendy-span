@@ -1,4 +1,5 @@
 """Run with python app.py locally. A hosted WSGI server imports application."""
+from base64 import b32encode
 from hashlib import pbkdf2_hmac, sha256
 from http.cookies import SimpleCookie, CookieError
 from http import HTTPStatus
@@ -15,6 +16,7 @@ import ledger
 
 ROOT = Path(__file__).resolve().parent
 LIFETIME = 12 * 3600
+CODE_LIFETIME = 365 * 86400
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript"), "/leaf.svg": ("leaf.svg", "image/svg+xml")}
 
@@ -28,37 +30,89 @@ def password_hash(password, salt):
     return pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
 
 
-def authenticate(db, data, register):
+def credentials(data):
     name, password = data.get("username"), data.get("password")
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]{3,24}", name):
         raise ledger.Invalid("Use 3–24 letters, numbers or underscores for your username.")
     if not isinstance(password, str) or not 12 <= len(password) <= 128 or not password.strip():
         raise ledger.Invalid("Use a password with 12 to 128 characters.")
+    return name, password
+
+
+def issue_code(db, owner):
+    """The caller holds the users row lock. Only the digest survives the request."""
+    code = b32encode(secrets.token_bytes(20)).decode("ascii")
+    expires = int(time()) + CODE_LIFETIME
+    db.execute("DELETE FROM recovery_codes WHERE user_id=%s", (owner,))
+    db.execute("INSERT INTO recovery_codes(user_id,code_hash,expires) VALUES(%s,%s,%s)",
+               (owner, sha256(code.encode()).hexdigest(), expires))
+    return {"code": "-".join(code[i:i+4] for i in range(0, len(code), 4)), "expires": expires}
+
+
+def check_password(row, password):
+    candidate = password_hash(password, bytes.fromhex(row["salt"]) if row else bytes(16))
+    return row and hmac.compare_digest(candidate.hex(), row["password_hash"])
+
+
+def reset_password(db, data):
+    name, password = credentials(data)
+    raw = data.get("code")
+    code = re.sub(r"[\s-]", "", raw).upper() if isinstance(raw, str) and raw.isascii() else ""
+    if not re.fullmatch("[A-Z2-7]{32}", code):
+        code = ""
+    # Serialize sign-in, code replacement and reset on the same user row. Locking
+    # reads also avoid an older repeatable-read snapshot after a simultaneous reset.
+    row = db.execute("SELECT id FROM users WHERE username=%s FOR UPDATE", (name,)).fetchone()
+    owner = row["id"] if row else 0
+    stored = db.execute("SELECT code_hash,expires FROM recovery_codes WHERE user_id=%s FOR UPDATE",
+                        (owner,)).fetchone()
+    valid = hmac.compare_digest(sha256(code.encode()).hexdigest(),
+                                stored["code_hash"] if stored else "0" * 64)
+    if not (valid and code and row and stored and stored["expires"] > int(time())):
+        raise Problem(403, "Check your username and recovery code. The code may have expired or been used.")
+    salt = secrets.token_bytes(16)
+    db.execute("UPDATE users SET salt=%s, password_hash=%s WHERE id=%s",
+               (salt.hex(), password_hash(password, salt).hex(), owner))
+    db.execute("DELETE FROM sessions WHERE user_id=%s", (owner,))
+    return issue_code(db, owner)
+
+
+def authenticate(db, data, register):
+    name, password = credentials(data)
+    extra = {}
     if register:
         salt = secrets.token_bytes(16)
         owner = db.execute("INSERT INTO users(username,salt,password_hash) VALUES(%s,%s,%s)",
                            (name, salt.hex(), password_hash(password, salt).hex())).lastrowid
+        extra = issue_code(db, owner)
     else:
-        row = db.execute("SELECT * FROM users WHERE username=%s", (name,)).fetchone()
-        candidate = password_hash(password, bytes.fromhex(row["salt"]) if row else bytes(16))
-        if not row or not hmac.compare_digest(candidate.hex(), row["password_hash"]):
+        row = db.execute("SELECT * FROM users WHERE username=%s FOR UPDATE", (name,)).fetchone()
+        if not check_password(row, password):
             raise Problem(403, "Check your username and password.")
         owner, name = row["id"], row["username"]
+        extra["needs_code"] = not db.execute(
+            "SELECT 1 AS active FROM recovery_codes WHERE user_id=%s AND expires>%s FOR UPDATE",
+            (owner, int(time()))).fetchone()
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     db.execute("INSERT INTO sessions VALUES(%s,%s,%s,%s)",
                (sha256(token.encode()).hexdigest(), owner, csrf, int(time()) + LIFETIME))
-    return token, {"username": name, "csrf": csrf}
+    return token, {"username": name, "csrf": csrf, **extra}
 
 
-def limit_attempts(db, client):
-    """Limit account creation and login work in this small demo."""
+def limit_attempts(db, client, account=None):
+    """Rate-limit recovery by account as well as by the connecting client."""
     now = int(time())
     db.execute("DELETE FROM attempts WHERE attempted_at <= %s", (now - 300,))
     db.execute("DELETE FROM sessions WHERE expires <= %s", (now,))
-    count = db.execute("SELECT COUNT(*) AS total FROM attempts WHERE client=%s", (client,)).fetchone()["total"]
-    if count >= 15:
-        raise Problem(429, "Too many attempts. Wait five minutes and try again.")
-    db.execute("INSERT INTO attempts(client,attempted_at) VALUES(%s, %s)", (client, now))
+    limits = [(client, 15)]
+    if isinstance(account, str):
+        key = sha256(("recovery:" + account.lower()).encode()).hexdigest()
+        limits.append((key, 5))
+    for key, maximum in limits:
+        count = db.execute("SELECT COUNT(*) AS total FROM attempts WHERE client=%s", (key,)).fetchone()["total"]
+        if count >= maximum:
+            raise Problem(429, "Too many attempts. Wait five minutes and try again.")
+        db.execute("INSERT INTO attempts(client,attempted_at) VALUES(%s, %s)", (key, now))
     db.commit()  # Count unsuccessful attempts even if authentication fails.
 
 
@@ -99,13 +153,22 @@ def make_app(config, secure=True):
             SELECT user_id, username, csrf FROM sessions JOIN users ON users.id=sessions.user_id
             WHERE token_hash=%s AND expires>%s""", (digest, int(time()))).fetchone()
         if method == "GET" and route == "/api/session":
+            needs_code = bool(user) and not db.execute(
+                "SELECT 1 AS active FROM recovery_codes WHERE user_id=%s AND expires>%s",
+                (user["user_id"], int(time()))).fetchone()
             return {"username": user["username"] if user else None,
-                    "csrf": user["csrf"] if user else None, "categories": ledger.CATEGORIES}
+                    "needs_code": needs_code, "csrf": user["csrf"] if user else None,
+                    "categories": ledger.CATEGORIES}
         data = read_data(env) if method == "POST" else {}
-        if method == "POST" and route in ("/api/register", "/api/login"):
+        if method == "POST" and route in ("/api/register", "/api/login", "/api/reset-password"):
             if user:
                 raise Problem(409, "You are signed in. Reload this tab.")
-            limit_attempts(db, env.get("REMOTE_ADDR", "unknown"))
+            resetting = route == "/api/reset-password"
+            limit_attempts(db, env.get("REMOTE_ADDR", "unknown"), data.get("username") if resetting else None)
+            if resetting:
+                result = reset_password(db, data)
+                headers.append(cookie("", 0))
+                return result
             token, profile = authenticate(db, data, route == "/api/register")
             headers.append(cookie(token, LIFETIME))
             return profile
@@ -119,6 +182,15 @@ def make_app(config, secure=True):
             period = parse_qs(env.get("QUERY_STRING", "")).get("period", [""])[0]
             return ledger.report(db, owner, period)
         if method == "POST":
+            if route == "/api/recovery-code":
+                limit_attempts(db, env.get("REMOTE_ADDR", "unknown"), user["username"])
+                _, password = credentials({"username": user["username"], "password": data.get("password")})
+                row = db.execute("SELECT salt,password_hash FROM users WHERE id=%s FOR UPDATE", (owner,)).fetchone()
+                active = db.execute("SELECT user_id FROM sessions WHERE token_hash=%s AND expires>%s FOR UPDATE",
+                                    (digest, int(time()))).fetchone()
+                if not active or not check_password(row, password):
+                    raise Problem(403, "Check your current password and try again.")
+                return issue_code(db, owner)
             if route == "/api/budget":
                 if not ledger.budgets_available(db):
                     raise Problem(409, "Monthly budgets need the database upgrade.")

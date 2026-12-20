@@ -4,17 +4,18 @@ An expense tracker in Python and MySQL 8.4 for whole Indian rupees. Track daily 
 
 ## Upgrade an existing installation
 
-If you already have four tables, keep your existing account and data. From the project folder, launch the MySQL 8.4 client with the administrator command under step 2 below, then enter the following lines.
+For an existing Windows installation, make a backup first. From the project folder, launch the MySQL 8.4 client with the administrator command under step 2 below. Skip the first line if you already have monthly budgets.
 
 ~~~sql
 SOURCE upgrade_budgets.sql
+SOURCE upgrade_recovery.sql
 SHOW TABLES FROM spendy_span;
 exit
 ~~~
 
-The script adds only the monthly_budgets table and its permissions. It is safe to run again. The script targets the local spendy_span database and the spendy_app account on 127.0.0.1. Use the hosted instructions for a remote instance.
+These upgrades add the budget and recovery tables and grant the local application user the required access. They can be run again. The scripts target the local spendy_span database and the spendy_app account on 127.0.0.1. Use the hosted instructions for a remote instance.
 
-Stop the old application in its own terminal with Ctrl+C. Restart it using the step 3 commands below and refresh your browser. Until you restart and apply the upgrade, existing expenses stay available but new budgets cannot be saved.
+After applying the database upgrade, stop the old application in its own terminal with Ctrl+C. Restart it using the step 3 commands below and refresh your browser.
 
 Under Monthly, choose Set budget. For an example using ₹1,800 of spending, a ₹2,000 limit shows ₹200 left and a warning. Lower it to ₹1,500 to see ₹300 over budget. Remove the limit and confirm the total stays ₹1,800. You can set independent limits for other months. Alerts appear inside the app on monthly views, with no external messages.
 
@@ -57,7 +58,7 @@ SOURCE setup.sql
 
 The script creates spendy_span, loads schema.sql and creates a restricted account called spendy_app for 127.0.0.1. It generates an application password on first creation. **Copy that password privately to a password manager before exiting.** Look above the list of tables for the generated password. On later starts, skip setup and reuse it. If the account already exists, the script leaves its password unchanged. Inspect an existing database and account before reusing their names.
 
-Verify that the selected database is spendy_span and the five tables are attempts, expenses, monthly_budgets, sessions and users.
+Verify that the selected database is spendy_span and the six tables are attempts, expenses, monthly_budgets, recovery_codes, sessions and users.
 
 ```sql
 USE spendy_span;
@@ -104,7 +105,7 @@ ALTER USER 'spendy_app'@'127.0.0.1' IDENTIFIED BY RANDOM PASSWORD;
 ## First exercise
 
 1. Explore the fictional entries in Demo mode. Edits in this mode reset on refresh.
-2. Choose **Sign in > Create account**. Use a unique test password with at least 12 characters. Accounts start empty. The app has no password recovery yet.
+2. Choose **Sign in > Create account**. Use a unique test password with at least 12 characters. Save the recovery code privately. Accounts start empty.
 3. Add these fictional entries. Enter only the numbers in the amount box.
 
 | Date | Description | Category | Rupees |
@@ -167,7 +168,7 @@ Type `exit` to exit. The app binds the account ID and dates as parameters. Try c
 Use a Python WSGI host and a managed MySQL 8.4 instance that can reach each other. Check costs, version availability and data storage terms before choosing a plan. Avoid exposing the database on your laptop.
 
 1. Push a clean copy of the project to GitHub after reviewing your local files. Provision a separate MySQL 8.4 database for the online copy. Select that database in the provider console and run **schema.sql** there. The local setup.sql creates a Windows development account for 127.0.0.1, so it is unsuitable for a remote app.
-2. Create an app login restricted to the web service. Grant SELECT and INSERT on users, SELECT, INSERT and DELETE on sessions and attempts, and SELECT, INSERT, UPDATE and DELETE on both expenses and monthly_budgets. Use the provider’s private network or restrict connections to the app host.
+2. Create an app login restricted to the web service. Grant SELECT and INSERT on users, UPDATE on its salt and password_hash columns, SELECT, INSERT and DELETE on recovery_codes, sessions and attempts, and SELECT, INSERT, UPDATE and DELETE on both expenses and monthly_budgets. Use the provider's private network or restrict connections to the app host.
 3. In a Linux Python web service with Python 3.13, choose the directory containing wsgi.py as the working directory. Install the dependencies and a production WSGI server using the build command below.
 
 ```bash
@@ -183,9 +184,25 @@ gunicorn --bind 0.0.0.0:$PORT wsgi:application
 
 6. Check the HTTPS link from another device. Test two accounts with fictional records, edit an expense and verify the CSV and printed reports. Check that the records survive an application restart. Add the link to your portfolio only after it works.
 
+## Password recovery
+
+Save your code when you create an account. Existing users should sign in and select **Recovery code** at the bottom of the dashboard, then confirm the current password. This also replaces a lost or expiring code. The previous code stops working immediately.
+
+Choose **Sign in > Forgot password?** and enter your username, saved code and new password twice. Save the replacement code and sign in again. The reset revokes your sessions on all devices. Expenses and budgets stay in your account.
+
+Each code is shown once, works once and expires after 365 days. Only a digest is stored in MySQL. Keep the code private and separate from your password. Never include it in a screenshot, support request or post. There is no email reset or manual override if you lose both the password and code.
+
+## Verify a backup
+
+1. Check the hosted database's **Backups** page for a completed restore point and its expiry. Make a manual backup before schema upgrades. Record the time, database version and table list.
+2. For a restore drill, obtain a private database dump. Keep it out of the repository. Use an isolated, disposable MySQL 8.4 instance with no app connected. A dump can contain database names and table replacements, so a second schema on the live server is unsafe.
+3. Decompress a trusted export privately and load it using the MySQL client's `SOURCE` command on that isolated instance. Check for import errors. Run `SOURCE verify_restore.sql` in the restored schema and compare aggregate counts and totals with the source at the backup time. Expect zero orphan rows and an OK result for every table. A backup made before recovery was added has only five tables. Apply the new CREATE TABLE statement separately on the disposable copy before checking it.
+4. Verify login, budget and report totals with fictional test data. A fresh dump tests logical recovery separately from the provider's Restore action. Keep a dated record of which path was tested. Never expose the dump or user data in logs, screenshots or public files.
+5. Before returning a restored database to service, invalidate any restored sessions and recovery codes in the isolated copy. Reconcile password changes since the backup and re-enroll users. Keep the original service intact until the replacement has been validated.
+
 ### Limits and next steps
 
-This student project has separate logins and owner-filtered queries. The host administrator can read database records. Passwords are stored as salted PBKDF2 hashes. Before collecting real personal data, arrange an independent security review, a privacy notice, tested backups, account deletion and recovery, and abuse controls suited to your host. No bank connection is required.
+This student project has separate logins and owner-filtered queries. The host administrator can read database records. Passwords are stored as salted PBKDF2 hashes. Before collecting real personal data, arrange an independent security review, a privacy notice, regular restore drills, account deletion and abuse controls suited to your host. No bank connection is required.
 
 
 ### Reference links
